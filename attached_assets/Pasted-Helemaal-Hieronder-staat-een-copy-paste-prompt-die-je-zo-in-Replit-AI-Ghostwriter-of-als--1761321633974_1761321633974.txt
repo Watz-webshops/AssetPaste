@@ -1,0 +1,231 @@
+Helemaal! Hieronder staat een **copy‑paste prompt** die je zo in **Replit AI (Ghostwriter)** of als **Bounty‑omschrijving** kunt plakken. Hij is afgestemd op jouw setup (Node.js + Express, Postgres/Neon, één Exact Online‑dossier) en bevat concrete deliverables, endpoints, datamodel, testcases en security‑vereisten.
+
+> **Waarom deze keuzes?**
+>
+> *   Exact Online vereist **OAuth 2.0** en het ophalen van de **CurrentDivision** via `current/Me` voor API‑calls. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-restintro?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-faq-rest-api?language=en_GB)
+> *   **Webhooks** zijn de juiste manier om quasi real‑time wijzigingen te detecteren; callback‑URL moet op hetzelfde domein staan als de app‑registratie en je valideert met HMAC‑SHA256. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhookstut?language=en_US)
+> *   Verwachte OGM haal je van de **SalesInvoice** (betalingsreferentie/YourRef), en de gebruikte OGM lees je uit de **bank-/transactielijnen** (bulk **Financial TransactionLines** voor performance). [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-api--example-sales-invoice?language=en_GB), [\[github.com\]](https://github.com/mcnijman/go-exactonline/blob/master/services/bulk/financial_transaction_lines.go)
+> *   Je detecteert *afpunting/matching* via de **Transaction Sources** (o.a. “Matching”/“Reconciliation”). [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Reference-restapi-transactionsourcesr)
+> *   Belgische **OGM** is `+++xxx/xxxx/xxxxx+++` met **mod‑97** controle. [\[gestructur...edeling.be\]](https://gestructureerdemededeling.be/), [\[github.com\]](https://github.com/stefanpante/Node-Belgian-VCS-OGM/blob/master/README.md)
+
+***
+
+## 📌 PROMPT (voor Replit AI / Bounty)
+
+**Titel:** Exact Online – OGM Mismatch Monitor (1 division) in Node.js (Express) + Postgres (Neon)
+
+**Doel:**  
+Bouw een kleine webservice die binnen **één** Exact Online‑administratie elke **afpunting** (matching van betaling aan verkoopfactuur) controleert op **OGM‑consistentie**. Bij mismatch: loggen + notificatie (Slack of e‑mail). De app draait op **Replit** (Always‑On) en gebruikt **Neon/Postgres** als datastore.
+
+***
+
+### 1) Scope & functionele eisen
+
+1.  **OAuth 2.0‑koppeling met Exact Online**
+    *   Handshake (auth, token exchange, refresh).
+    *   Na login de **CurrentDivision** ophalen en opslaan. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-restintro?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-faq-rest-api?language=en_GB)
+2.  **Webhook subscription** (één division)
+    *   Subscribe op topic dat financiële transactiewijzigingen afdekt (bv. *FinancialTransactions* / TransactionLines).
+    *   Callback‑URL = Replit app URL `/webhooks/exact`.
+    *   **HMAC‑SHA256** validatie met Exact **Webhook secret**. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhookstut?language=en_US)
+3.  **Eventverwerking**
+    *   Na webhook: haal de gewijzigde **TransactionLine**(s) op via het meegegeven endpoint (Bulk **Financial/TransactionLines** waar mogelijk). [\[github.com\]](https://github.com/mcnijman/go-exactonline/blob/master/services/bulk/financial_transaction_lines.go)
+    *   **Herken matching** via **Transaction Source** (“Matching” / “Reconcilation”). Alleen dan verder. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Reference-restapi-transactionsourcesr)
+4.  **OGM‑vergelijking**
+    *   **Verwachte OGM (factuur):** haal van `SalesInvoice/SalesInvoices` (veld configurabel: `PaymentReference` / `YourRef` / custom). [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-api--example-sales-invoice?language=en_GB)
+    *   **Gebruikte OGM (betaling):** extraheer uit transactieregel (omschrijving/referentie).
+    *   **Validatie:** parse `+++ddd/dddd/ddddd+++`, strip spaties, **mod‑97** check. Gebruik een utility (of write‑up) voor genereren/valideren. [\[gestructur...edeling.be\]](https://gestructureerdemededeling.be/), [\[github.com\]](https://github.com/stefanpante/Node-Belgian-VCS-OGM/blob/master/README.md)
+    *   **Mismatch** = normalized(OGM\_betaling) ≠ normalized(OGM\_factuur).
+5.  **Logging & notificaties**
+    *   Sla mismatch op (invoice id/number, txn id, debtor, amount, ogm\_found, ogm\_expected, timestamp).
+    *   Stuur **Slack** (incoming webhook) of **SMTP e‑mail** notificatie met link naar detail.
+6.  **Kleine beheer‑UI (of JSON‑API)**
+    *   Overzicht `/mismatches` met filters (datum, klant, status).
+    *   Detailpagina per mismatch.
+    *   CSV‑export.
+7.  **Configuratie**
+    *   Eén division (hard/ENV), toleranties (bedrag & datum), veldkeuze voor factuur‑OGM.
+
+**Niet in scope:** multi‑tenant, zware retries/queues, autorisatie op gebruikersniveau (één admin).
+
+***
+
+### 2) Techniek & deliverables
+
+*   **Stack:** Node.js 20+, TypeScript, Express, `pg` (Neon), Zod (input‑validatie), `axios` of `fetch` voor Exact calls.
+*   **OGM helper:** eenvoudige module met `parseOGM`, `isValidOGM`, `normalizeOGM` (mag een bestaande lib gebruiken). [\[github.com\]](https://github.com/stefanpante/Node-Belgian-VCS-OGM/blob/master/README.md)
+*   **Security:**
+    *   Verifieer **webhook HMAC** op body met Exact secret; 401 bij mismatch. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB)
+    *   Bewaar tokens encrypted (of minimaal hashed at rest) in DB.
+    *   Rate‑limit op webhook route.
+*   **Replit‑deploy:** Always‑On + Secrets.
+*   **Tests:** Jest of Vitest voor OGM en eventflow.
+
+**Definition of Done:**
+
+*   Werkende OAuth‑flow, **1** webhook subscription actief, mismatches worden gedetecteerd, gelogd en gemeld; basis‑UI of JSON‑endpoint toont resultaten; README met setup.
+
+***
+
+### 3) Omgevingsvariabelen
+
+    EXACT_BASE_URL=https://start.exactonline.be
+    EXACT_CLIENT_ID=...
+    EXACT_CLIENT_SECRET=...
+    EXACT_REDIRECT_URI=https://<repl-subdomain>.replit.app/auth/exact/callback
+    EXACT_WEBHOOK_SECRET=...   # voor HMAC-validatie
+    EXACT_DIVISION=123456
+
+    DATABASE_URL=postgres://...  # Neon
+    APP_BASE_URL=https://<repl-subdomain>.replit.app
+
+    NOTIFY_SLACK_WEBHOOK=https://hooks.slack.com/services/...
+    SMTP_HOST=...
+    SMTP_USER=...
+    SMTP_PASS=...
+    SMTP_FROM=ogm-monitor@yourdomain.tld
+
+***
+
+### 4) API‑routes (te bouwen)
+
+*   `GET /health` – ping.
+*   `GET /auth/exact` – start OAuth.
+*   `GET /auth/exact/callback` – token exchange; sla tokens + division op. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-restintro?language=en_GB)
+*   `POST /webhooks/exact` – **Webhook endpoint** (HMAC check, event queueing). [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB)
+*   `GET /mismatches?from=&to=&debtor=&status=` – lijst/filters.
+*   `GET /mismatches/:id` – detail.
+*   `POST /admin/subscribe` – (eenmalig) webhook subscription voor `EXACT_DIVISION`. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhookstut?language=en_US)
+
+***
+
+### 5) Datamodel (Postgres)
+
+```sql
+-- OAuth tokens per division (enkel 1)
+CREATE TABLE exact_tokens (
+  division        int PRIMARY KEY,
+  access_token    text NOT NULL,
+  refresh_token   text NOT NULL,
+  expires_at      timestamptz NOT NULL,
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- Persistente webhook logs (optioneel voor debug)
+CREATE TABLE webhook_events (
+  id              bigserial PRIMARY KEY,
+  topic           text NOT NULL,
+  division        int NOT NULL,
+  key_guid        uuid,
+  payload         jsonb NOT NULL,
+  received_at     timestamptz NOT NULL DEFAULT now(),
+  processed_at    timestamptz
+);
+
+-- Mismatches
+CREATE TABLE ogm_mismatches (
+  id              bigserial PRIMARY KEY,
+  division        int NOT NULL,
+  invoice_guid    uuid NOT NULL,
+  invoice_number  text,
+  debtor_id       uuid,
+  debtor_name     text,
+  txn_line_id     uuid NOT NULL,
+  amount_fc       numeric(18,2),
+  currency        text,
+  ogm_expected    text,
+  ogm_found       text,
+  reason          text, -- e.g., 'DIFFERENT_OGM' | 'MISSING_PAYMENT_OGM'
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  resolved        boolean NOT NULL DEFAULT false
+);
+```
+
+***
+
+### 6) Verwerkingslogica (pseudocode)
+
+```ts
+// Webhook handler
+POST /webhooks/exact
+  verifyHmac(request.body, EXACT_WEBHOOK_SECRET) // 401 if invalid
+  const { ExactOnlineEndpoint, Topic, Division, Key } = request.body.Content
+  if (Division != EXACT_DIVISION) return 200 // ignore
+  const txn = GET(ExactOnlineEndpoint, withOAuthToken()) // fetch changed transaction line(s)
+  if (!isMatchingSource(txn.Source)) return 200          // use Transaction Sources 
+
+  // Resolve linked invoice (by EntryID/OurRef/attachments on transaction line)
+  const inv = resolveInvoiceFromTransaction(txn)         // GET SalesInvoice by InvoiceID/OurRef 
+
+  const ogmExpected = pickInvoiceOGM(inv, CONFIG.invoiceOGMField) // PaymentReference/YourRef
+  const ogmFound    = extractOGM(txn.Description || txn.Reference)
+  if (!isValidOGM(ogmFound)) {
+    logMismatch(inv, txn, ogmExpected, ogmFound, 'MISSING_OR_INVALID_PAYMENT_OGM')
+    notifySlack(...); return 200
+  }
+  if (normalize(ogmExpected) !== normalize(ogmFound)) {
+    logMismatch(inv, txn, ogmExpected, ogmFound, 'DIFFERENT_OGM')
+    notifySlack(...); return 200
+  }
+  return 200
+```
+
+**Hints voor implementatie:**
+
+*   Transaction line ophalen via **Bulk Financial TransactionLines** (sneller voor search/filter). [\[github.com\]](https://github.com/mcnijman/go-exactonline/blob/master/services/bulk/financial_transaction_lines.go)
+*   Transaction source‑codes raadpleeg je via de referentielijst; filter op *Matching/Reconciliation*. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Reference-restapi-transactionsourcesr)
+*   OGM‑validatie: `n = get10Digits(body)`, `cd = n % 97`, `cd == 0 ? 97 : cd` en links/rechts pad; format `+++ddd/dddd/ddddd+++`. [\[gestructur...edeling.be\]](https://gestructureerdemededeling.be/)
+
+***
+
+### 7) Testcases (acceptatie)
+
+1.  **Happy path (correcte OGM)**
+    *   Factuur met OGM `+++700/8000/93329+++`; banktransactie met dezelfde OGM.
+    *   Verwacht: **geen** mismatch.
+2.  **Mismatch**
+    *   Factuur OGM ≠ Betalings‑OGM.
+    *   Verwacht: record in `ogm_mismatches` + Slack/e‑mail notificatie.
+3.  **Geen OGM in betaling**
+    *   Bankomschrijving zonder `+++...+++`.
+    *   Verwacht: mismatch met reason `MISSING_OR_INVALID_PAYMENT_OGM`.
+4.  **Webhook security**
+    *   POST zonder geldige HMAC → 401. [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB)
+5.  **Token refresh**
+    *   Dwing token expiry uit; flow ververst en gaat verder.
+6.  **Division‑filter**
+    *   Event met andere division → genegeerd.
+
+***
+
+### 8) Bronnen (voor implementatie‑details)
+
+*   Exact Online **REST API – Intro/OAuth** & **FAQ** (CurrentDivision, filtering) [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-restintro?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-faq-rest-api?language=en_GB)
+*   **Webhooks** gebruik & **Getting started** (callback‑domain, HMAC, topics) [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhooksc?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-webhookstut?language=en_US)
+*   **SalesInvoices** resource (factuurgegevens) [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-api--example-sales-invoice?language=en_GB), [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Content-business-example-api-sales-invoice)
+*   **Bulk Financial TransactionLines** (performant ophalen van transactie­regels) [\[github.com\]](https://github.com/mcnijman/go-exactonline/blob/master/services/bulk/financial_transaction_lines.go)
+*   **Transaction Sources** (herkennen van matching) [\[support.ex...online.com\]](https://support.exactonline.com/community/s/article/All-All-DNO-Reference-restapi-transactionsourcesr)
+*   **Belgische OGM** opbouw & mod‑97 [\[gestructur...edeling.be\]](https://gestructureerdemededeling.be/), [\[github.com\]](https://github.com/stefanpante/Node-Belgian-VCS-OGM/blob/master/README.md)
+
+***
+
+### 9) Verwachte output
+
+*   Replit project (public of invite‑only) met:
+    *   `README.md` (setup, .env, Exact app registratie, webhook subscribe).
+    *   `src/` met Express‑app, routes, Exact client, OGM utils, Slack/email notifier.
+    *   SQL migratie voor tabellen.
+    *   Basis UI (of JSON) voor mismatch‑overzicht.
+    *   6–8 unittests (OGM + eventflow).
+
+***
+
+### 10) Randvoorwaarden
+
+*   **Één** Exact Online division (ENV: `EXACT_DIVISION`).
+*   Replit **HTTPS** URL als redirect & webhook endpoint.
+*   Geen multi‑tenant; geen front‑end framework vereist (Plain SSR of minimale HTML is oké).
+
+***
+
+## Wil je dat ik ‘m meteen voor je omzet naar een **Replit Bounty** (met budget/uurinschatting), of werk je liever eerst met Ghostwriter en we pairen op de eerste setup (Exact app registreren + webhook subscriben)?
